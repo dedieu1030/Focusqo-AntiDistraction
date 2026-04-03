@@ -1,53 +1,145 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useTimerStore, SessionRecord } from '../store/useTimerStore';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, AppState } from 'react-native';
+import { BarChart, LineChart } from 'react-native-gifted-charts';
+import { useTimerStore } from '../store/useTimerStore';
 import { useThemeStore } from '../store/useThemeStore';
-import { Clock, Flame, Target, Tag } from 'lucide-react-native';
+import { Clock, Flame, Target, Tag, XCircle, Shield } from 'lucide-react-native';
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const formatTime = (seconds: number) => {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+};
+
+function getISOWeekStartUTC(ts: number): number {
+  const d = new Date(ts);
+  // Normalize to UTC date (avoid local timezone offsets)
+  const utcDate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = utcDate.getUTCDay(); // 0 (Sun) .. 6 (Sat)
+  const isoDay = day === 0 ? 7 : day; // 1 (Mon) .. 7 (Sun)
+  utcDate.setUTCDate(utcDate.getUTCDate() - (isoDay - 1));
+  utcDate.setUTCHours(0, 0, 0, 0);
+  return utcDate.getTime();
+}
+
+function getISOWeekNumberUTC(ts: number): number {
+  // ISO week: week containing the first Thursday of the year
+  const d = new Date(ts);
+  const date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  // Thursday in current week decides the year
+  const day = date.getUTCDay();
+  const isoDay = day === 0 ? 7 : day;
+  date.setUTCDate(date.getUTCDate() + (4 - isoDay));
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((date.getTime() - yearStart.getTime()) / ONE_DAY_MS + 1) / 7);
+  return weekNo;
+}
+
+function getMonthStartUTC(ts: number): number {
+  const d = new Date(ts);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+}
+
+function getYearStartUTC(ts: number): number {
+  const d = new Date(ts);
+  return Date.UTC(d.getUTCFullYear(), 0, 1);
+}
 
 export function InsightsScreen() {
-  const { labels } = useTimerStore();
+  const { labels, focusAllTimeHistory, distractionSecondsToday, scrollingAvoidedSecondsToday } = useTimerStore();
   const { palette } = useThemeStore();
-  const [history, setHistory] = useState<SessionRecord[]>([]);
+  const focusHistory = focusAllTimeHistory;
 
-  useEffect(() => {
-    const fetchHistory = async () => {
-      try {
-        const str = await AsyncStorage.getItem('@focusqo_timer_state_v2_history');
-        if (str) {
-          setHistory(JSON.parse(str));
-        }
-      } catch (e) {}
-    };
-    fetchHistory();
-  }, []);
-
-  const focusHistory = history.filter(r => r.mode === 'focus');
-  
   const totalFocusSessions = focusHistory.length;
   const totalFocusSeconds = focusHistory.reduce((acc, r) => acc + r.durationInSeconds, 0);
 
-  const formatTime = (seconds: number) => {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    return `${minutes}m`;
-  };
-
-  const uniqueDays = new Set(focusHistory.map(r => {
-    const d = new Date(r.timestamp);
-    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-  }));
+  const uniqueDays = new Set(
+    focusHistory.map((r) => {
+      const d = new Date(r.timestamp);
+      return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    })
+  );
   const activeDaysCount = uniqueDays.size;
 
-  const labelTimes = labels.map(label => ({
-    ...label,
-    seconds: focusHistory
-      .filter(r => r.labelId === label.id)
-      .reduce((acc, r) => acc + r.durationInSeconds, 0)
-  })).filter(l => l.seconds > 0).sort((a,b) => b.seconds - a.seconds);
+  const labelTimes = labels
+    .map((label) => ({
+      ...label,
+      seconds: focusHistory
+        .filter((r) => r.labelId === label.id)
+        .reduce((acc, r) => acc + r.durationInSeconds, 0),
+    }))
+    .filter((l) => l.seconds > 0)
+    .sort((a, b) => b.seconds - a.seconds);
 
-  const maxLabelTime = labelTimes.length > 0 ? Math.max(...labelTimes.map(l => l.seconds)) : 0;
+  const maxLabelTime = labelTimes.length > 0 ? Math.max(...labelTimes.map((l) => l.seconds)) : 0;
+
+  // Weekly buckets (last 12 weeks, including empty ones for a clean “reset”)
+  const nowTs = Date.now();
+  const currentWeekStart = getISOWeekStartUTC(nowTs);
+  const weeklyByStart = new Map<number, { seconds: number }>();
+  for (const r of focusHistory) {
+    const start = getISOWeekStartUTC(r.timestamp);
+    const prev = weeklyByStart.get(start);
+    weeklyByStart.set(start, { seconds: (prev?.seconds ?? 0) + r.durationInSeconds });
+  }
+  const weeklyBuckets = Array.from({ length: 12 }, (_, idx) => {
+    const weeksAgo = 11 - idx;
+    const start = currentWeekStart - weeksAgo * 7 * ONE_DAY_MS;
+    const seconds = weeklyByStart.get(start)?.seconds ?? 0;
+    return {
+      start,
+      label: `W${getISOWeekNumberUTC(start)}`,
+      seconds,
+    };
+  });
+
+  const weeklyChartData = weeklyBuckets.map((b) => ({ value: Math.round(b.seconds / 60) }));
+
+  // Monthly buckets (last 12 months)
+  const currentMonthStart = getMonthStartUTC(nowTs);
+  const monthlyByStart = new Map<number, { seconds: number }>();
+  for (const r of focusHistory) {
+    const start = getMonthStartUTC(r.timestamp);
+    const prev = monthlyByStart.get(start);
+    monthlyByStart.set(start, { seconds: (prev?.seconds ?? 0) + r.durationInSeconds });
+  }
+
+  const monthlyBuckets = Array.from({ length: 12 }, (_, idx) => {
+    const monthsAgo = 11 - idx;
+    const d = new Date(currentMonthStart);
+    d.setUTCMonth(d.getUTCMonth() - monthsAgo);
+    const start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+    const seconds = monthlyByStart.get(start)?.seconds ?? 0;
+    const label = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    return { start, label, seconds };
+  });
+
+  const monthlyChartData = monthlyBuckets.map((b) => ({
+    value: Math.round(b.seconds / 60),
+    label: b.label,
+  }));
+
+  // Yearly buckets (last 5 years)
+  const currentYearStart = getYearStartUTC(nowTs);
+  const yearlyByStart = new Map<number, { seconds: number }>();
+  for (const r of focusHistory) {
+    const start = getYearStartUTC(r.timestamp);
+    const prev = yearlyByStart.get(start);
+    yearlyByStart.set(start, { seconds: (prev?.seconds ?? 0) + r.durationInSeconds });
+  }
+
+  const yearlyBuckets = Array.from({ length: 5 }, (_, idx) => {
+    const yearsAgo = 4 - idx;
+    const currentYear = new Date(currentYearStart).getUTCFullYear();
+    const year = currentYear - yearsAgo;
+    const start = Date.UTC(year, 0, 1);
+    const seconds = yearlyByStart.get(start)?.seconds ?? 0;
+    return { start, label: `${year}`, seconds };
+  });
+
+  const yearlyChartData = yearlyBuckets.map((b) => ({ value: Math.round(b.seconds / 60) }));
 
   return (
     <ScrollView 
@@ -82,6 +174,97 @@ export function InsightsScreen() {
           </View>
         </View>
 
+        {/* New Anti-Distraction Metrics */}
+        <View style={styles.bentoSplit}>
+          <View style={[styles.bentoCard, styles.bentoHalf, { backgroundColor: palette.timerBlock }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 8 }}>
+              <XCircle size={20} color="#FF6B6B" />
+              <Text style={[styles.bentoSubLabel, { color: palette.secondaryText, textTransform: 'uppercase', fontSize: 10 }]}>Distraction</Text>
+            </View>
+            <Text style={[styles.bentoValue, { color: palette.timerText }]}>{formatTime(distractionSecondsToday)}</Text>
+            <Text style={[styles.bentoSubLabel, { color: palette.secondaryText }]}>Today</Text>
+          </View>
+
+          <View style={[styles.bentoCard, styles.bentoHalf, { backgroundColor: palette.timerBlock }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 8 }}>
+              <Shield size={20} color={palette.focusColor} />
+              <Text style={[styles.bentoSubLabel, { color: palette.secondaryText, textTransform: 'uppercase', fontSize: 10 }]}>Saved</Text>
+            </View>
+            <Text style={[styles.bentoValue, { color: palette.timerText }]}>{formatTime(scrollingAvoidedSecondsToday)}</Text>
+            <Text style={[styles.bentoSubLabel, { color: palette.secondaryText }]}>Scroll Avoided</Text>
+          </View>
+        </View>
+
+        {/* Charts Block */}
+        <View style={[styles.bentoCard, styles.bentoFull, { backgroundColor: palette.timerBlock, marginTop: 16 }]}>
+          <View style={styles.bentoHeaderRow}>
+            <Text style={[styles.bentoLabel, { color: palette.secondaryText }]}>Weekly Focus</Text>
+          </View>
+
+          <LineChart
+            data={weeklyChartData}
+            color={palette.focusColor}
+            areaChart
+            hideAxesAndRules
+            height={220}
+            thickness={2}
+          />
+
+          <View style={styles.xAxisLabelsRow}>
+            {weeklyBuckets.map((b) => (
+              <Text key={b.start} style={[styles.xAxisLabelText, { color: palette.secondaryText }]}>
+                {b.label}
+              </Text>
+            ))}
+          </View>
+        </View>
+
+        <View style={[styles.bentoCard, styles.bentoFull, { backgroundColor: palette.timerBlock, marginTop: 16 }]}>
+          <View style={styles.bentoHeaderRow}>
+            <Text style={[styles.bentoLabel, { color: palette.secondaryText }]}>Monthly Focus</Text>
+          </View>
+
+          <BarChart
+            data={monthlyChartData}
+            barWidth={14}
+            hideAxesAndRules
+            height={220}
+            spacing={6}
+            frontColor={palette.focusColor}
+          />
+
+          <View style={styles.xAxisLabelsRow}>
+            {monthlyBuckets.map((b) => (
+              <Text key={b.start} style={[styles.xAxisLabelText, { color: palette.secondaryText }]}>
+                {b.label.slice(5)}
+              </Text>
+            ))}
+          </View>
+        </View>
+
+        <View style={[styles.bentoCard, styles.bentoFull, { backgroundColor: palette.timerBlock, marginTop: 16 }]}>
+          <View style={styles.bentoHeaderRow}>
+            <Text style={[styles.bentoLabel, { color: palette.secondaryText }]}>Yearly Focus</Text>
+          </View>
+
+          <LineChart
+            data={yearlyChartData}
+            color={palette.focusColor}
+            areaChart
+            hideAxesAndRules
+            height={220}
+            thickness={2}
+          />
+
+          <View style={styles.xAxisLabelsRow}>
+            {yearlyBuckets.map((b) => (
+              <Text key={b.start} style={[styles.xAxisLabelText, { color: palette.secondaryText }]}>
+                {b.label}
+              </Text>
+            ))}
+          </View>
+        </View>
+
         {/* Labels Block */}
         {labelTimes.length > 0 && (
           <View style={[styles.bentoCard, styles.bentoFull, { backgroundColor: palette.timerBlock, marginTop: 16 }]}>
@@ -89,7 +272,7 @@ export function InsightsScreen() {
               <Tag size={20} color={palette.accentColor} />
               <Text style={[styles.bentoLabel, { color: palette.secondaryText }]}>Time by Label</Text>
             </View>
-            
+
             <View style={styles.labelsContainer}>
               {labelTimes.map((label, idx) => {
                 const ratio = maxLabelTime > 0 ? label.seconds / maxLabelTime : 0;
@@ -206,5 +389,17 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     borderRadius: 4,
+  },
+  xAxisLabelsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 8,
+    paddingHorizontal: 4,
+    gap: 6,
+  },
+  xAxisLabelText: {
+    fontSize: 10,
+    fontWeight: '600',
   },
 });

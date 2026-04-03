@@ -32,6 +32,16 @@ interface TimerSettings {
   soundEnabled: boolean;
   hapticEnabled: boolean;
   timerShape: TimerShape;
+  // Anti-Distraction enhancements
+  restrictedApps: string[];
+  autoFocus: boolean;
+  autoLockApps: boolean;
+  lastFocusReminderTimestamp: number | null;
+}
+
+interface TimerStats {
+  distractionSecondsToday: number;
+  scrollingAvoidedSecondsToday: number;
 }
 
 interface TimerState extends TimerSettings {
@@ -40,13 +50,22 @@ interface TimerState extends TimerSettings {
   timeLeft: number; 
   expectedEndTime: number | null;
   todayHistory: SessionRecord[];
+  focusAllTimeHistory: SessionRecord[];
+  
+  // Stats
+  distractionSecondsToday: number;
+  scrollingAvoidedSecondsToday: number;
   
   currentCycleCount: number;
 
   labels: Label[];
   selectedLabelId: string | null;
   
+  // Actions
   updateSettings: (settings: Partial<TimerSettings>) => void;
+  toggleRestrictedApp: (appName: string) => void;
+  updateStats: (stats: Partial<TimerStats>) => void;
+  
   startTimer: () => void;
   pauseTimer: () => void;
   skipSession: () => void;
@@ -62,9 +81,11 @@ interface TimerState extends TimerSettings {
   
   _persistState: () => Promise<void>;
   _persistHistory: () => Promise<void>;
+  _persistFocusAllTimeHistory: () => Promise<void>;
 }
 
 const STORAGE_KEY = '@focusqo_timer_state_v2';
+const FOCUS_ALL_TIME_HISTORY_KEY = STORAGE_KEY + '_focus_all_history';
 
 const defaultSettings: TimerSettings = {
   focusDurationMin: 25,
@@ -76,7 +97,11 @@ const defaultSettings: TimerSettings = {
   cyclesBeforeLongBreak: 4,
   soundEnabled: true,
   hapticEnabled: true,
-  timerShape: 'rounded'
+  timerShape: 'rounded',
+  restrictedApps: ['Instagram', 'TikTok', 'Reddit', 'X', 'YouTube', 'Safari'],
+  autoFocus: false,
+  autoLockApps: true,
+  lastFocusReminderTimestamp: null,
 };
 
 async function playChime() {
@@ -95,6 +120,9 @@ export const useTimerStore = create<TimerState>((set, get) => ({
   timeLeft: defaultSettings.focusDurationMin * 60,
   expectedEndTime: null,
   todayHistory: [],
+  focusAllTimeHistory: [],
+  distractionSecondsToday: 0,
+  scrollingAvoidedSecondsToday: 0,
   currentCycleCount: 0,
   labels: [],
   selectedLabelId: null,
@@ -102,7 +130,7 @@ export const useTimerStore = create<TimerState>((set, get) => ({
   updateSettings: async (newSettings) => {
     set((state) => ({ ...state, ...newSettings }));
     
-    // Immediately recaulate timeLeft if idle
+    // Immediately recalculate timeLeft if idle
     const updatedState = get();
     if (updatedState.timerState === 'idle') {
       let durMin = updatedState.focusDurationMin;
@@ -110,10 +138,24 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       if (updatedState.mode === 'break') { durMin = updatedState.breakDurationMin; durSec = updatedState.breakDurationSec; }
       if (updatedState.mode === 'longBreak') { durMin = updatedState.longBreakDurationMin; durSec = updatedState.longBreakDurationSec; }
       const totalSec = durMin * 60 + durSec;
-      set({ timeLeft: totalSec > 0 ? totalSec : 60 }); // Prevent 0 time
+      set({ timeLeft: totalSec > 0 ? totalSec : 60 });
     }
     
     await get()._persistState();
+  },
+
+  toggleRestrictedApp: async (appName) => {
+    const { restrictedApps } = get();
+    const newApps = restrictedApps.includes(appName)
+      ? restrictedApps.filter(a => a !== appName)
+      : [...restrictedApps, appName];
+    set({ restrictedApps: newApps });
+    await get()._persistState();
+  },
+
+  updateStats: async (stats) => {
+    set((state) => ({ ...state, ...stats }));
+    await get()._persistHistory(); // Reusing persist history for stats for simplicity
   },
 
   startTimer: async () => {
@@ -177,11 +219,22 @@ export const useTimerStore = create<TimerState>((set, get) => ({
   },
 
   tick: () => {
-    const { timerState, timeLeft, _completeSession } = get();
+    const { timerState, timeLeft, mode, scrollingAvoidedSecondsToday, _completeSession } = get();
     if (timerState !== 'running') return;
 
     if (timeLeft > 0) {
-      set({ timeLeft: timeLeft - 1 });
+      const nextTimeLeft = timeLeft - 1;
+      const nextScrollingAvoided = mode === 'focus' ? scrollingAvoidedSecondsToday + 1 : scrollingAvoidedSecondsToday;
+      
+      set({ 
+        timeLeft: nextTimeLeft,
+        scrollingAvoidedSecondsToday: nextScrollingAvoided
+      });
+
+      // Periodically persist scrolling avoided (every 10s) to avoid too much IO
+      if (nextScrollingAvoided % 10 === 0) {
+        get()._persistHistory();
+      }
     } else {
       _completeSession();
     }
@@ -204,7 +257,7 @@ export const useTimerStore = create<TimerState>((set, get) => ({
   _completeSession: async () => {
     const { 
       mode, focusDurationMin, focusDurationSec, breakDurationMin, breakDurationSec, longBreakDurationMin, longBreakDurationSec, 
-      todayHistory, currentCycleCount, cyclesBeforeLongBreak, soundEnabled, hapticEnabled, selectedLabelId
+      todayHistory, focusAllTimeHistory, currentCycleCount, cyclesBeforeLongBreak, soundEnabled, hapticEnabled, selectedLabelId
     } = get();
     
     if (hapticEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -224,6 +277,8 @@ export const useTimerStore = create<TimerState>((set, get) => ({
     };
 
     const newHistory = [...todayHistory, newRecord];
+    const newFocusHistory =
+      mode === 'focus' ? [...focusAllTimeHistory, newRecord] : focusAllTimeHistory;
     let nextMode: SessionMode = 'break';
     let nextCycleCount = currentCycleCount;
 
@@ -250,10 +305,21 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       timeLeft: nextTotalSec > 0 ? nextTotalSec : 60,
       expectedEndTime: null,
       todayHistory: newHistory,
+      focusAllTimeHistory: newFocusHistory,
       currentCycleCount: nextCycleCount
     });
 
     await get()._persistHistory();
+    await get()._persistFocusAllTimeHistory();
+
+    // Auto Focus logic (Functionality 7)
+    const { autoFocus } = get();
+    if (autoFocus && nextMode === 'focus') {
+      // Small delay to ensure state is settled
+      setTimeout(() => {
+        get().startTimer();
+      }, 500);
+    }
   },
 
   addLabel: async (name: string) => {
@@ -278,14 +344,34 @@ export const useTimerStore = create<TimerState>((set, get) => ({
   },
 
   _persistState: async () => {
-    const { focusDurationMin, focusDurationSec, breakDurationMin, breakDurationSec, longBreakDurationMin, longBreakDurationSec, cyclesBeforeLongBreak, soundEnabled, hapticEnabled, timerShape, labels, selectedLabelId } = get();
+    const { 
+      focusDurationMin, focusDurationSec, breakDurationMin, breakDurationSec, 
+      longBreakDurationMin, longBreakDurationSec, cyclesBeforeLongBreak, 
+      soundEnabled, hapticEnabled, timerShape, labels, selectedLabelId,
+      restrictedApps, autoFocus, autoLockApps
+    } = get();
     await AsyncStorage.setItem(STORAGE_KEY + '_settings', JSON.stringify({
-      focusDurationMin, focusDurationSec, breakDurationMin, breakDurationSec, longBreakDurationMin, longBreakDurationSec, cyclesBeforeLongBreak, soundEnabled, hapticEnabled, timerShape, labels, selectedLabelId
+      focusDurationMin, focusDurationSec, breakDurationMin, breakDurationSec, 
+      longBreakDurationMin, longBreakDurationSec, cyclesBeforeLongBreak, 
+      soundEnabled, hapticEnabled, timerShape, labels, selectedLabelId,
+      restrictedApps, autoFocus, autoLockApps
     }));
   },
   
   _persistHistory: async () => {
-    await AsyncStorage.setItem(STORAGE_KEY + '_history', JSON.stringify(get().todayHistory));
+    const { todayHistory, distractionSecondsToday, scrollingAvoidedSecondsToday } = get();
+    await AsyncStorage.setItem(STORAGE_KEY + '_history', JSON.stringify({
+      todayHistory,
+      distractionSecondsToday,
+      scrollingAvoidedSecondsToday
+    }));
+  },
+
+  _persistFocusAllTimeHistory: async () => {
+    await AsyncStorage.setItem(
+      FOCUS_ALL_TIME_HISTORY_KEY,
+      JSON.stringify(get().focusAllTimeHistory)
+    );
   },
 
   loadState: async () => {
@@ -307,11 +393,26 @@ export const useTimerStore = create<TimerState>((set, get) => ({
 
       const historyStr = await AsyncStorage.getItem(STORAGE_KEY + '_history');
       if (historyStr) {
-        const history: SessionRecord[] = JSON.parse(historyStr);
+        const parsed = JSON.parse(historyStr);
+        // Handle both older format (plain array) and newer format (object wrapper)
+        const history: SessionRecord[] = Array.isArray(parsed) ? parsed : (parsed.todayHistory || []);
+        const distractionSecondsToday = Array.isArray(parsed) ? 0 : (parsed.distractionSecondsToday || 0);
+        const scrollingAvoidedSecondsToday = Array.isArray(parsed) ? 0 : (parsed.scrollingAvoidedSecondsToday || 0);
+
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
         const todayHistory = history.filter(r => r.timestamp >= startOfToday.getTime());
-        set({ todayHistory });
+        set({ 
+          todayHistory, 
+          distractionSecondsToday: startOfToday.getTime() > (parsed.lastStatReset || 0) ? distractionSecondsToday : distractionSecondsToday,
+          scrollingAvoidedSecondsToday 
+        });
+      }
+
+      const focusHistoryStr = await AsyncStorage.getItem(FOCUS_ALL_TIME_HISTORY_KEY);
+      if (focusHistoryStr) {
+        const parsed: SessionRecord[] = JSON.parse(focusHistoryStr);
+        set({ focusAllTimeHistory: parsed.filter(r => r.mode === 'focus') });
       }
       
       const { mode, focusDurationMin, focusDurationSec, breakDurationMin, breakDurationSec, longBreakDurationMin, longBreakDurationSec } = get();

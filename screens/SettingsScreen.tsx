@@ -4,15 +4,15 @@ import { useTimerStore } from '../store/useTimerStore';
 import { useThemeStore } from '../store/useThemeStore';
 import { PALETTES } from '../constants/Palettes';
 
-export function SettingsScreen() {
-  const timerSettings = useTimerStore();
+export function SettingsScreen({ onNavigateToRestrictedApps }: { onNavigateToRestrictedApps: () => void }) {
+  const settings = useTimerStore();
   
   const { activePaletteId, palette, setPalette } = useThemeStore();
 
-  const handleDurationChange = (key: keyof typeof timerSettings, current: any, delta: number) => {
+  const handleDurationChange = (key: keyof typeof settings, current: any, delta: number) => {
     if (typeof current !== 'number') return;
     const newValue = Math.max(1, Math.min(60, current + delta));
-    timerSettings.updateSettings({ [key]: newValue });
+    settings.updateSettings({ [key]: newValue });
   };
 
   return (
@@ -29,11 +29,11 @@ export function SettingsScreen() {
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Focus (min)</Text>
           <View style={styles.stepper}>
-            <TouchableOpacity onPress={() => handleDurationChange('focusDurationMin', timerSettings.focusDurationMin, -1)}>
+            <TouchableOpacity onPress={() => handleDurationChange('focusDurationMin', settings.focusDurationMin, -1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>-</Text>
             </TouchableOpacity>
-            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{timerSettings.focusDurationMin}</Text>
-            <TouchableOpacity onPress={() => handleDurationChange('focusDurationMin', timerSettings.focusDurationMin, 1)}>
+            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{settings.focusDurationMin}</Text>
+            <TouchableOpacity onPress={() => handleDurationChange('focusDurationMin', settings.focusDurationMin, 1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>+</Text>
             </TouchableOpacity>
           </View>
@@ -42,11 +42,11 @@ export function SettingsScreen() {
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Short Break (min)</Text>
           <View style={styles.stepper}>
-            <TouchableOpacity onPress={() => handleDurationChange('breakDurationMin', timerSettings.breakDurationMin, -1)}>
+            <TouchableOpacity onPress={() => handleDurationChange('breakDurationMin', settings.breakDurationMin, -1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>-</Text>
             </TouchableOpacity>
-            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{timerSettings.breakDurationMin}</Text>
-            <TouchableOpacity onPress={() => handleDurationChange('breakDurationMin', timerSettings.breakDurationMin, 1)}>
+            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{settings.breakDurationMin}</Text>
+            <TouchableOpacity onPress={() => handleDurationChange('breakDurationMin', settings.breakDurationMin, 1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>+</Text>
             </TouchableOpacity>
           </View>
@@ -55,11 +55,11 @@ export function SettingsScreen() {
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Long Break (min)</Text>
           <View style={styles.stepper}>
-            <TouchableOpacity onPress={() => handleDurationChange('longBreakDurationMin', timerSettings.longBreakDurationMin, -1)}>
+            <TouchableOpacity onPress={() => handleDurationChange('longBreakDurationMin', settings.longBreakDurationMin, -1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>-</Text>
             </TouchableOpacity>
-            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{timerSettings.longBreakDurationMin}</Text>
-            <TouchableOpacity onPress={() => handleDurationChange('longBreakDurationMin', timerSettings.longBreakDurationMin, 1)}>
+            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{settings.longBreakDurationMin}</Text>
+            <TouchableOpacity onPress={() => handleDurationChange('longBreakDurationMin', settings.longBreakDurationMin, 1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>+</Text>
             </TouchableOpacity>
           </View>
@@ -68,11 +68,11 @@ export function SettingsScreen() {
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Cycles before Long Break</Text>
           <View style={styles.stepper}>
-            <TouchableOpacity onPress={() => handleDurationChange('cyclesBeforeLongBreak', timerSettings.cyclesBeforeLongBreak, -1)}>
+            <TouchableOpacity onPress={() => handleDurationChange('cyclesBeforeLongBreak', settings.cyclesBeforeLongBreak, -1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>-</Text>
             </TouchableOpacity>
-            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{timerSettings.cyclesBeforeLongBreak}</Text>
-            <TouchableOpacity onPress={() => handleDurationChange('cyclesBeforeLongBreak', timerSettings.cyclesBeforeLongBreak, 1)}>
+            <Text style={[styles.stepperValue, { color: palette.primaryText }]}>{settings.cyclesBeforeLongBreak}</Text>
+            <TouchableOpacity onPress={() => handleDurationChange('cyclesBeforeLongBreak', settings.cyclesBeforeLongBreak, 1)}>
               <Text style={[styles.stepperBtn, { color: palette.accentColor }]}>+</Text>
             </TouchableOpacity>
           </View>
@@ -85,8 +85,8 @@ export function SettingsScreen() {
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Sound Notifications</Text>
           <Switch 
-            value={timerSettings.soundEnabled} 
-            onValueChange={(v) => timerSettings.updateSettings({ soundEnabled: v })}
+            value={settings.soundEnabled} 
+            onValueChange={(v) => settings.updateSettings({ soundEnabled: v })}
             trackColor={{ true: palette.focusColor }}
           />
         </View>
@@ -94,8 +94,8 @@ export function SettingsScreen() {
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Haptic Feedback</Text>
           <Switch 
-            value={timerSettings.hapticEnabled} 
-            onValueChange={(v) => timerSettings.updateSettings({ hapticEnabled: v })}
+            value={settings.hapticEnabled} 
+            onValueChange={(v) => settings.updateSettings({ hapticEnabled: v })}
             trackColor={{ true: palette.focusColor }}
           />
         </View>
@@ -108,12 +108,12 @@ export function SettingsScreen() {
               if (shape === 'circle') s = { borderRadius: 16 };
               if (shape === 'arch') s = { borderTopLeftRadius: 16, borderTopRightRadius: 16, borderBottomLeftRadius: 4, borderBottomRightRadius: 4 };
               
-              const isActive = timerSettings.timerShape === shape;
+              const isActive = settings.timerShape === shape;
               
               return (
                 <TouchableOpacity 
                   key={shape}
-                  onPress={() => timerSettings.updateSettings({ timerShape: shape })}
+                  onPress={() => settings.updateSettings({ timerShape: shape })}
                   style={[{
                     width: 28, height: 36, 
                     backgroundColor: isActive ? palette.focusColor : palette.accentColor + '40',
@@ -122,6 +122,42 @@ export function SettingsScreen() {
               );
             })}
           </View>
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={[styles.sectionTitle, { color: palette.secondaryText }]}>Anti-Distraction</Text>
+        
+        <TouchableOpacity 
+          style={styles.settingRow} 
+          onPress={onNavigateToRestrictedApps}
+        >
+          <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Restricted Apps</Text>
+          <Text style={{ color: palette.accentColor, fontSize: 16, fontWeight: '600' }}>Manage</Text>
+        </TouchableOpacity>
+
+        <View style={styles.settingRow}>
+          <View style={{ flex: 1, marginRight: 16 }}>
+            <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Auto focus next session</Text>
+            <Text style={{ color: palette.secondaryText, fontSize: 12 }}>Bypass start button after breaks</Text>
+          </View>
+          <Switch 
+            value={settings.autoFocus} 
+            onValueChange={(v) => settings.updateSettings({ autoFocus: v })}
+            trackColor={{ true: palette.focusColor }}
+          />
+        </View>
+
+        <View style={styles.settingRow}>
+          <View style={{ flex: 1, marginRight: 16 }}>
+            <Text style={[styles.settingLabel, { color: palette.primaryText }]}>Auto lock apps</Text>
+            <Text style={{ color: palette.secondaryText, fontSize: 12 }}>Enforce deep focus during timer</Text>
+          </View>
+          <Switch 
+            value={settings.autoLockApps} 
+            onValueChange={(v) => settings.updateSettings({ autoLockApps: v })}
+            trackColor={{ true: palette.focusColor }}
+          />
         </View>
       </View>
 
